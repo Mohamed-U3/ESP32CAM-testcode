@@ -30,7 +30,7 @@ Thanks for helping improve the ESP32-CAM Object & Distance Detector!
 
 ## Commits and branches
 
-- Branch from `main`: `feature/<topic>`, `fix/<topic>`, `docs/<topic>`.
+- Branch from `master`: `feature/<topic>`, `fix/<topic>`, `docs/<topic>`.
 - Use [Conventional Commits](https://www.conventionalcommits.org/):
   `feat(vision): add blob tracking`, `fix(http): handle empty body`.
 - Keep commits focused. One logical change per commit.
