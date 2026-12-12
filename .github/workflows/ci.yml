@@ -55,9 +55,12 @@ jobs:
           path: ~/.platformio
           key: pio-esp32-${{ hashFiles('platformio.ini') }}
       - run: pip install --upgrade platformio
-      - run: pio run -e esp32cam
+      # cppcheck runs before the build: `pio check` cleans .pio/build/<env>,
+      # which would delete the firmware if it ran afterwards.
       - name: Static analysis (cppcheck)
         run: pio check -e esp32cam --fail-on-defect=medium --skip-packages
+      - name: Build firmware
+        run: pio run -e esp32cam
       # upload-artifact skips hidden paths such as .pio/, so stage the binaries first.
       - name: Collect binaries
         run: |
