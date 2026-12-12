@@ -25,3 +25,6 @@ Thumbs.db
 # Python
 __pycache__/
 *.pyc
+
+# CI staging of firmware binaries
+dist/

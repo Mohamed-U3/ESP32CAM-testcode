@@ -58,13 +58,16 @@ jobs:
       - run: pio run -e esp32cam
       - name: Static analysis (cppcheck)
         run: pio check -e esp32cam --fail-on-defect=medium --skip-packages
+      # upload-artifact skips hidden paths such as .pio/, so stage the binaries first.
+      - name: Collect binaries
+        run: |
+          mkdir -p dist
+          cp .pio/build/esp32cam/{firmware,bootloader,partitions}.bin dist/
+          ls -l dist
       - uses: actions/upload-artifact@v4
         with:
           name: firmware-${{ github.sha }}
-          path: |
-            .pio/build/esp32cam/firmware.bin
-            .pio/build/esp32cam/bootloader.bin
-            .pio/build/esp32cam/partitions.bin
+          path: dist/*.bin
           if-no-files-found: error
 
   docs:
