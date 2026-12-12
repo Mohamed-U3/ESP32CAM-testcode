@@ -129,7 +129,7 @@ pio device monitor
 The serial log prints the address (example output):
 
 ```
-=== ESP32-CAM Object & Distance Detector v1.0.0 (a1b2c3d) ===
+=== ESP32-CAM Object & Distance Detector v1.1.0 (a1b2c3d) ===
 [sys] PSRAM: yes, free heap 281432 bytes
 [cam] ready, 640x480 JPEG
 [wifi] using credentials saved from the setup page

@@ -15,7 +15,7 @@
 
 /** Semantic version of the firmware. */
 #ifndef APP_VERSION
-#define APP_VERSION "1.0.0"
+#define APP_VERSION "1.1.0"
 #endif
 
 /** Short git revision, injected at build time by `scripts/build_info.py`. */

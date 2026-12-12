@@ -6,6 +6,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-13
+
 ### Added
 - Wi-Fi manager with captive portal: in access-point mode a wildcard DNS server
   and redirects make phones and laptops open the setup page (`/wifi`)
@@ -17,6 +19,10 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ### Changed
 - Default git branch renamed from `main` to `master`.
 - HTTP helpers moved to `src/http_util.*`; `include/secrets.h` is now optional.
+
+### Fixed
+- CI: firmware binaries are now uploaded as an artifact and attached to releases
+  (cppcheck runs before the build; binaries are staged outside `.pio/`).
 
 ## [1.0.0] - 2026-12-12
 
