@@ -1,0 +1,27 @@
+# PlatformIO
+.pio/
+.pioenvs/
+.piolibdeps/
+
+# Generated at build time by scripts/embed_web.py
+include/generated/
+
+# Secrets (copy include/secrets.example.h -> include/secrets.h)
+include/secrets.h
+
+# Documentation output (doxygen Doxyfile)
+docs/api/
+doxygen-warnings.log
+
+# Editors / OS
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Python
+__pycache__/
+*.pyc

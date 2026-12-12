@@ -1,0 +1,10 @@
+{
+  "recommendations": [
+    "platformio.platformio-ide",
+    "ms-vscode.cpptools",
+    "xaver.clang-format",
+    "editorconfig.editorconfig",
+    "cschlosser.doxdocgen"
+  ],
+  "unwantedRecommendations": ["ms-vscode.cpptools-extension-pack"]
+}

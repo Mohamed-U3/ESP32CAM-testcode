@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ESP32-CAM · Object &amp; Distance Detector</title>
+<style>
+  :root {
+    --bg: #0f1216; --panel: #171b21; --panel-2: #1e232b; --line: #2a313b;
+    --text: #e6e9ee; --muted: #8b95a3; --accent: #4f9cf9;
+    --near: #ef4444; --medium: #f59e0b; --far: #22c55e; --none: #64748b;
+    --radius: 10px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { display: flex; align-items: center; gap: 12px; padding: 12px 20px;
+    border-bottom: 1px solid var(--line); background: var(--panel); }
+  header h1 { font-size: 16px; font-weight: 600; margin: 0; }
+  header .meta { margin-left: auto; color: var(--muted); font-size: 12px; display: flex; gap: 14px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--none); }
+  .dot.ok { background: var(--far); box-shadow: 0 0 8px var(--far); }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; padding: 16px 20px;
+    max-width: 1400px; margin: 0 auto; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; }
+  .card h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted);
+    margin: 0 0 10px; font-weight: 600; }
+  .side { display: flex; flex-direction: column; gap: 16px; }
+  .viewer { position: relative; background: #000; border-radius: var(--radius); overflow: hidden;
+    aspect-ratio: 4 / 3; }
+  .viewer img, .viewer canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  .toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
+  .segmented { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .segmented button { background: transparent; color: var(--muted); border: 0; padding: 7px 12px; cursor: pointer; font: inherit; }
+  .segmented button.active { background: var(--accent); color: #fff; }
+  .hint { color: var(--muted); font-size: 12px; }
+  .target { display: flex; align-items: baseline; gap: 10px; }
+  .target .value { font-size: 42px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .target .unit { color: var(--muted); font-size: 16px; }
+  .pill { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600;
+    text-transform: uppercase; letter-spacing: .05em; background: var(--none); color: #fff; }
+  .pill.near { background: var(--near); } .pill.medium { background: var(--medium); color: #111; }
+  .pill.far { background: var(--far); color: #111; }
+  .row { display: flex; justify-content: space-between; padding: 4px 0; color: var(--muted); }
+  .row b { color: var(--text); font-weight: 500; font-variant-numeric: tabular-nums; }
+  .list { max-height: 180px; overflow: auto; margin: 0; padding: 0; list-style: none; }
+  .list li { display: flex; justify-content: space-between; padding: 5px 0; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+  .list li:last-child { border-bottom: 0; }
+  form { display: grid; grid-template-columns: 1fr 96px; gap: 8px 10px; align-items: center; }
+  label { color: var(--muted); }
+  input[type=number] { width: 100%; background: var(--panel-2); color: var(--text); border: 1px solid var(--line);
+    border-radius: 6px; padding: 6px 8px; font: inherit; }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  button.btn { background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 6px;
+    padding: 7px 12px; cursor: pointer; font: inherit; }
+  button.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.btn.danger { color: var(--near); }
+  button.btn:disabled { opacity: .5; cursor: default; }
+  #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--panel-2);
+    border: 1px solid var(--line); padding: 10px 16px; border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  #toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<header>
+  <span class="dot" id="conn"></span>
+  <h1>ESP32-CAM · Object &amp; Distance Detector</h1>
+  <div class="meta"><span id="fps">– fps</span><span id="proc">– ms</span><span id="ver"></span></div>
+</header>
+
+<main>
+  <section>
+    <div class="toolbar">
+      <div class="segmented" role="tablist">
+        <button id="modeMotion" class="active" type="button">On-device detection</button>
+        <button id="modeAi" type="button">AI labels (browser)</button>
+      </div>
+      <span class="hint" id="modeHint">Background-subtraction detector running on the ESP32.</span>
+    </div>
+    <div class="viewer">
+      <img id="stream" alt="Camera stream">
+      <canvas id="overlay"></canvas>
+    </div>
+  </section>
+
+  <aside class="side">
+    <div class="card">
+      <h2>Closest target</h2>
+      <div class="target"><span class="value" id="dist">–</span><span class="unit">m</span>
+        <span class="pill" id="prox">none</span></div>
+      <div class="row">Trend <b id="trend">–</b></div>
+      <div class="row">Velocity <b id="vel">–</b></div>
+      <div class="row">Label <b id="label">–</b></div>
+    </div>
+
+    <div class="card">
+      <h2>Objects <span id="count"></span></h2>
+      <ul class="list" id="objects"></ul>
+    </div>
+
+    <div class="card">
+      <h2>Calibration</h2>
+      <p class="hint" style="margin-top:0">Hold an object of the configured width at a known distance, then press
+        <em>Calibrate</em>. In AI mode the class width of the largest object is used.</p>
+      <form onsubmit="return false">
+        <label for="calDist">Known distance (m)</label><input id="calDist" type="number" step="0.01" min="0.05" value="1.00">
+      </form>
+      <div class="actions"><button class="btn primary" id="calBtn" type="button">Calibrate</button></div>
+    </div>
+
+    <div class="card">
+      <h2>Settings</h2>
+      <form id="settings" onsubmit="return false">
+        <label for="objW">Object width (m)</label><input id="objW" type="number" step="0.01" min="0.01">
+        <label for="focal">Focal length (px)</label><input id="focal" type="number" step="1" min="50">
+        <label for="near">Near below (m)</label><input id="near" type="number" step="0.05" min="0.05">
+        <label for="far">Far above (m)</label><input id="far" type="number" step="0.05" min="0.1">
+        <label for="hyst">Hysteresis (m)</label><input id="hyst" type="number" step="0.01" min="0">
+        <label for="alpha">Smoothing α</label><input id="alpha" type="number" step="0.05" min="0.05" max="1">
+        <label for="diff">Sensitivity threshold</label><input id="diff" type="number" step="1" min="5" max="120">
+        <label for="minPix">Min blob size (px)</label><input id="minPix" type="number" step="1" min="1">
+        <label for="bgShift">Background adapt (2^-n)</label><input id="bgShift" type="number" step="1" min="1" max="8">
+        <label for="alertLed">Red LED when near</label><input id="alertLed" type="checkbox">
+      </form>
+      <div class="actions">
+        <button class="btn primary" id="saveBtn" type="button">Save</button>
+        <button class="btn" id="bgBtn" type="button">Reset background</button>
+        <button class="btn danger" id="factoryBtn" type="button">Factory reset</button>
+      </div>
+    </div>
+  </aside>
+</main>
+<div id="toast"></div>
+
+<script>
+"use strict";
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const FIELDS = ["objW", "focal", "near", "far", "hyst", "alpha", "diff", "minPix", "bgShift"];
+  const COLORS = { near: "#ef4444", medium: "#f59e0b", far: "#22c55e", none: "#64748b" };
+  /** Typical real-world widths (m) of COCO classes seen face-on; used for per-class distance. */
+  const CLASS_WIDTH_M = {
+    person: 0.45, bicycle: 1.7, car: 1.8, motorcycle: 0.8, bus: 2.5, truck: 2.5, "traffic light": 0.3,
+    "stop sign": 0.75, bench: 1.5, cat: 0.3, dog: 0.45, backpack: 0.3, umbrella: 1.0, handbag: 0.3,
+    suitcase: 0.45, "sports ball": 0.22, bottle: 0.075, "wine glass": 0.08, cup: 0.085, bowl: 0.15,
+    banana: 0.2, apple: 0.08, orange: 0.08, chair: 0.5, couch: 1.8, "potted plant": 0.3, bed: 1.5,
+    "dining table": 1.2, toilet: 0.4, tv: 0.9, laptop: 0.33, mouse: 0.065, remote: 0.05, keyboard: 0.45,
+    "cell phone": 0.075, microwave: 0.5, oven: 0.6, sink: 0.5, refrigerator: 0.7, book: 0.15,
+    clock: 0.3, vase: 0.15, scissors: 0.08, "teddy bear": 0.3,
+  };
+  const DEFAULT_CLASS_WIDTH_M = 0.3;
+
+  let settings = null;
+  let info = null;
+  let mode = "motion";
+  let aiModel = null;
+  let aiResults = [];
+  let lastStatus = null;
+
+  const toast = (msg) => {
+    const t = $("toast"); t.textContent = msg; t.classList.add("show");
+    clearTimeout(toast.timer); toast.timer = setTimeout(() => t.classList.remove("show"), 2500);
+  };
+
+  async function api(path, body) {
+    const opts = body === undefined ? {} : {
+      method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams(body).toString(),
+    };
+    const res = await fetch(path, opts);
+    if (!res.ok) throw new Error((await res.text()) || res.statusText);
+    return res.json();
+  }
+
+  function proximityOf(d) {
+    if (!settings || !(d > 0)) return "none";
+    if (d < settings.near) return "near";
+    if (d > settings.far) return "far";
+    return "medium";
+  }
+
+  function fillSettings(s) {
+    settings = s;
+    FIELDS.forEach((k) => { $(k).value = s[k]; });
+    $("alertLed").checked = !!s.alertLed;
+  }
+
+  // ---- Rendering --------------------------------------------------------------------------
+  function prepareCanvas(frameW, frameH) {
+    const canvas = $("overlay");
+    const rect = canvas.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.round(rect.width * dpr); canvas.height = Math.round(rect.height * dpr);
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, rect.width, rect.height);
+    // Match object-fit: contain.
+    const scale = Math.min(rect.width / frameW, rect.height / frameH);
+    const ox = (rect.width - frameW * scale) / 2, oy = (rect.height - frameH * scale) / 2;
+    return { ctx, map: (x, y, w, h) => [ox + x * scale, oy + y * scale, w * scale, h * scale] };
+  }
+
+  function drawBox(ctx, rect, color, text, thick) {
+    const [x, y, w, h] = rect;
+    ctx.lineWidth = thick ? 3 : 1.5; ctx.strokeStyle = color; ctx.strokeRect(x, y, w, h);
+    if (!text) return;
+    ctx.font = "600 12px system-ui, sans-serif";
+    const tw = ctx.measureText(text).width + 10;
+    const ty = y > 20 ? y - 20 : y;
+    ctx.fillStyle = color; ctx.fillRect(x, ty, tw, 20);
+    ctx.fillStyle = "#0b0d10"; ctx.fillText(text, x + 5, ty + 14);
+  }
+
+  function showTarget(distance, proximity, trend, velocity, label) {
+    $("dist").textContent = distance > 0 ? distance.toFixed(2) : "–";
+    const p = $("prox"); p.textContent = proximity; p.className = "pill " + proximity;
+    const arrows = { approaching: "↓ approaching", receding: "↑ receding", steady: "→ steady" };
+    $("trend").textContent = arrows[trend] || "–";
+    $("vel").textContent = velocity === null ? "–" : `${velocity.toFixed(2)} m/s`;
+    $("label").textContent = label || "–";
+  }
+
+  function renderMotion(s) {
+    const { ctx, map } = prepareCanvas(s.frameWidth, s.frameHeight);
+    const items = [];
+    s.objects.forEach((o, i) => {
+      const primary = i === 0 && s.primary.valid;
+      const prox = primary ? s.primary.proximity : "none";
+      const text = primary ? `${s.primary.distance.toFixed(2)} m · ${prox}` : `#${i + 1}`;
+      drawBox(ctx, map(o.x, o.y, o.w, o.h), primary ? COLORS[prox] : "#94a3b8", text, primary);
+      items.push(`<li><span>#${i + 1} · ${o.w}×${o.h}px</span><span>${primary ? s.primary.distance.toFixed(2) + " m" : ""}</span></li>`);
+    });
+    $("objects").innerHTML = items.join("") || '<li class="hint">No moving objects</li>';
+    $("count").textContent = s.objects.length ? `(${s.objects.length})` : "";
+    const p = s.primary;
+    showTarget(p.valid ? p.distance : 0, p.valid ? p.proximity : "none", p.valid ? p.trend : "",
+               p.valid ? p.velocity : null, p.valid ? "moving object" : "");
+  }
+
+  function renderAi(frameW, frameH) {
+    const { ctx, map } = prepareCanvas(frameW, frameH);
+    const sorted = [...aiResults].sort((a, b) => a.distance - b.distance);
+    sorted.forEach((r, i) => {
+      const prox = proximityOf(r.distance);
+      drawBox(ctx, map(...r.bbox), COLORS[prox], `${r.class} ${r.distance.toFixed(2)} m`, i === 0);
+    });
+    $("objects").innerHTML = sorted.map((r) =>
+      `<li><span>${r.class} · ${(r.score * 100).toFixed(0)}%</span><span>${r.distance.toFixed(2)} m</span></li>`
+    ).join("") || '<li class="hint">No objects recognised</li>';
+    $("count").textContent = sorted.length ? `(${sorted.length})` : "";
+    const t = sorted[0];
+    showTarget(t ? t.distance : 0, t ? proximityOf(t.distance) : "none", "", null, t ? t.class : "");
+  }
+
+  // ---- On-device status polling -----------------------------------------------------------
+  async function pollStatus() {
+    try {
+      const s = await api("/api/status");
+      lastStatus = s;
+      $("conn").classList.add("ok");
+      $("fps").textContent = `${s.fps.toFixed(1)} fps`;
+      $("proc").textContent = `${(s.processingUs / 1000).toFixed(1)} ms`;
+      if (mode === "motion") renderMotion(s);
+    } catch (e) {
+      $("conn").classList.remove("ok");
+    }
+    setTimeout(pollStatus, mode === "motion" ? 150 : 1000);
+  }
+
+  // ---- Browser-side AI (COCO-SSD) ---------------------------------------------------------
+  function loadScript(src) {
+    return new Promise((resolve, reject) => {
+      const el = document.createElement("script");
+      el.src = src; el.onload = resolve; el.onerror = () => reject(new Error("failed to load " + src));
+      document.head.appendChild(el);
+    });
+  }
+
+  async function ensureModel() {
+    if (aiModel) return aiModel;
+    $("modeHint").textContent = "Loading TensorFlow.js + COCO-SSD (needs internet on this device)…";
+    await loadScript("https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js");
+    await loadScript("https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js");
+    aiModel = await window.cocoSsd.load({ base: "lite_mobilenet_v2" });
+    return aiModel;
+  }
+
+  async function aiLoop() {
+    const work = document.createElement("canvas");
+    while (mode === "ai") {
+      try {
+        const res = await fetch("/capture", { cache: "no-store" });
+        const bitmap = await createImageBitmap(await res.blob());
+        work.width = bitmap.width; work.height = bitmap.height;
+        work.getContext("2d").drawImage(bitmap, 0, 0);
+        const preds = await aiModel.detect(work, 10, 0.45);
+        const focal = settings ? settings.focal : 500;
+        aiResults = preds.map((p) => {
+          const realW = CLASS_WIDTH_M[p.class] || DEFAULT_CLASS_WIDTH_M;
+          return { ...p, realW, distance: (realW * focal) / Math.max(1, p.bbox[2]) };
+        });
+        if (mode === "ai") renderAi(bitmap.width, bitmap.height);
+        bitmap.close();
+      } catch (e) {
+        await new Promise((r) => setTimeout(r, 500));
+      }
+    }
+  }
+
+  async function setMode(next) {
+    if (next === mode) return;
+    $("modeMotion").classList.toggle("active", next === "motion");
+    $("modeAi").classList.toggle("active", next === "ai");
+    if (next === "ai") {
+      try {
+        await ensureModel();
+      } catch (e) {
+        toast("AI mode unavailable: " + e.message);
+        $("modeMotion").classList.add("active"); $("modeAi").classList.remove("active");
+        $("modeHint").textContent = "Background-subtraction detector running on the ESP32.";
+        return;
+      }
+      mode = "ai";
+      $("modeHint").textContent = "COCO-SSD running in this browser; distance from typical class widths.";
+      aiLoop();
+    } else {
+      mode = "motion";
+      $("modeHint").textContent = "Background-subtraction detector running on the ESP32.";
+    }
+  }
+
+  // ---- Actions ----------------------------------------------------------------------------
+  $("modeMotion").onclick = () => setMode("motion");
+  $("modeAi").onclick = () => setMode("ai");
+
+  $("saveBtn").onclick = async () => {
+    const body = {};
+    FIELDS.forEach((k) => { body[k] = $(k).value; });
+    body.alertLed = $("alertLed").checked ? 1 : 0;
+    try { fillSettings(await api("/api/settings", body)); toast("Settings saved"); }
+    catch (e) { toast("Save failed: " + e.message); }
+  };
+
+  $("bgBtn").onclick = async () => {
+    try { await api("/api/background/reset", {}); toast("Background will be rebuilt"); }
+    catch (e) { toast(e.message); }
+  };
+
+  $("factoryBtn").onclick = async () => {
+    if (!confirm("Restore factory settings?")) return;
+    try { fillSettings(await api("/api/settings/reset", {})); toast("Factory settings restored"); }
+    catch (e) { toast(e.message); }
+  };
+
+  $("calBtn").onclick = async () => {
+    const distance = parseFloat($("calDist").value);
+    if (!(distance > 0)) { toast("Enter a valid distance"); return; }
+    try {
+      if (mode === "ai") {
+        const target = [...aiResults].sort((a, b) => b.bbox[2] - a.bbox[2])[0];
+        if (!target) throw new Error("no object recognised");
+        const focal = (target.bbox[2] * distance) / target.realW;
+        fillSettings(await api("/api/settings", { focal: focal.toFixed(2) }));
+        toast(`Calibrated on "${target.class}": focal = ${focal.toFixed(0)} px`);
+      } else {
+        const r = await api("/api/calibrate", { distance });
+        settings.focal = r.focal; $("focal").value = r.focal;
+        toast(`Calibrated: focal = ${r.focal.toFixed(0)} px`);
+      }
+    } catch (e) { toast("Calibration failed: " + e.message); }
+  };
+
+  window.addEventListener("resize", () => {
+    if (mode === "motion" && lastStatus) renderMotion(lastStatus);
+  });
+
+  // ---- Boot -------------------------------------------------------------------------------
+  (async () => {
+    try {
+      info = await api("/api/info");
+      $("ver").textContent = `v${info.version} (${info.gitRev})`;
+      $("stream").src = `${location.protocol}//${location.hostname}:${info.streamPort}/stream`;
+      fillSettings(await api("/api/settings"));
+    } catch (e) {
+      toast("Device not reachable: " + e.message);
+    }
+    pollStatus();
+  })();
+})();
+</script>
+</body>
+</html>

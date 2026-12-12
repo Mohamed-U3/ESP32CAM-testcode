@@ -1,0 +1,6 @@
+# Normalise line endings in the repository; check out with native endings.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.png binary
+*.jpg binary
+*.bin binary
