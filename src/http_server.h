@@ -14,6 +14,8 @@
  * | 80   | POST   | `/api/calibrate`       | Calibrate focal length (`distance=<m>`)     |
  * | 80   | POST   | `/api/background/reset`| Rebuild the background model                |
  * | 81   | GET    | `/stream`              | MJPEG stream                                |
+ *
+ * The Wi-Fi setup routes (`/wifi`, `/api/wifi/...`) are registered by WifiPortal.
  */
 #pragma once
 

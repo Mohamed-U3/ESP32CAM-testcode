@@ -6,6 +6,18 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- Wi-Fi manager with captive portal: in access-point mode a wildcard DNS server
+  and redirects make phones and laptops open the setup page (`/wifi`)
+  automatically. Network scan, credential entry and "forget network".
+- Wi-Fi credentials saved in NVS (priority over `include/secrets.h`).
+- REST endpoints `/api/wifi/status`, `/api/wifi/scan`, `/api/wifi`, `/api/wifi/forget`.
+- Wi-Fi link and access-point banner in the main UI; `accessPoint` in `/api/info`.
+
+### Changed
+- Default git branch renamed from `main` to `master`.
+- HTTP helpers moved to `src/http_util.*`; `include/secrets.h` is now optional.
+
 ## [1.0.0] - 2026-12-12
 
 ### Added

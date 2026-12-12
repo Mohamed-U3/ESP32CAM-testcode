@@ -60,14 +60,21 @@
   #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--panel-2);
     border: 1px solid var(--line); padding: 10px 16px; border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events: none; }
   #toast.show { opacity: 1; }
+  header a { color: var(--accent); text-decoration: none; }
+  .banner { background: #3b2a06; border-bottom: 1px solid #6b4d0c; color: #fcd34d; padding: 9px 20px; font-size: 13px; }
+  .banner a { color: #fff; font-weight: 600; }
 </style>
 </head>
 <body>
 <header>
   <span class="dot" id="conn"></span>
   <h1>ESP32-CAM · Object &amp; Distance Detector</h1>
-  <div class="meta"><span id="fps">– fps</span><span id="proc">– ms</span><span id="ver"></span></div>
+  <div class="meta"><span id="fps">– fps</span><span id="proc">– ms</span><span id="ver"></span><a href="/wifi">Wi-Fi</a></div>
 </header>
+<div class="banner" id="apBanner" hidden>
+  The camera is running its own access point and is not on your network.
+  <a href="/wifi">Set up Wi-Fi &rarr;</a>
+</div>
 
 <main>
   <section>
@@ -380,6 +387,7 @@
     try {
       info = await api("/api/info");
       $("ver").textContent = `v${info.version} (${info.gitRev})`;
+      $("apBanner").hidden = !info.accessPoint;
       $("stream").src = `${location.protocol}//${location.hostname}:${info.streamPort}/stream`;
       fillSettings(await api("/api/settings"));
     } catch (e) {

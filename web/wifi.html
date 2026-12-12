@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ESP32-CAM · Wi-Fi setup</title>
+<style>
+  :root {
+    --bg: #0f1216; --panel: #171b21; --panel-2: #1e232b; --line: #2a313b;
+    --text: #e6e9ee; --muted: #8b95a3; --accent: #4f9cf9; --ok: #22c55e; --bad: #ef4444;
+    --radius: 10px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .wrap { max-width: 460px; margin: 0 auto; padding: 20px 16px 40px; }
+  h1 { font-size: 20px; margin: 4px 0 2px; }
+  .sub { color: var(--muted); margin: 0 0 18px; font-size: 13px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 14px; margin-bottom: 14px; }
+  .card h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted);
+    margin: 0 0 10px; font-weight: 600; display: flex; justify-content: space-between; align-items: center; }
+  .status { display: flex; align-items: center; gap: 10px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); flex: none; }
+  .dot.ok { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+  .dot.ap { background: #f59e0b; box-shadow: 0 0 8px #f59e0b; }
+  .muted { color: var(--muted); font-size: 13px; }
+  ul.nets { list-style: none; margin: 0; padding: 0; max-height: 300px; overflow: auto; }
+  ul.nets li button { width: 100%; display: flex; align-items: center; gap: 10px; background: transparent;
+    color: var(--text); border: 0; border-bottom: 1px solid var(--line); padding: 11px 4px; font: inherit;
+    text-align: left; cursor: pointer; }
+  ul.nets li:last-child button { border-bottom: 0; }
+  ul.nets li button:hover, ul.nets li button.sel { background: var(--panel-2); }
+  .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bars { display: inline-flex; align-items: flex-end; gap: 2px; height: 14px; }
+  .bars i { width: 4px; background: var(--line); border-radius: 1px; }
+  .bars i.on { background: var(--accent); }
+  .bars i:nth-child(1) { height: 4px; } .bars i:nth-child(2) { height: 7px; }
+  .bars i:nth-child(3) { height: 10px; } .bars i:nth-child(4) { height: 14px; }
+  .lock { width: 14px; color: var(--muted); font-size: 12px; text-align: center; }
+  label { display: block; color: var(--muted); font-size: 13px; margin: 10px 0 4px; }
+  .field { display: flex; gap: 6px; }
+  input { width: 100%; background: var(--panel-2); color: var(--text); border: 1px solid var(--line);
+    border-radius: 8px; padding: 11px 12px; font: inherit; }
+  input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  button.btn { background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 8px;
+    padding: 10px 14px; cursor: pointer; font: inherit; }
+  button.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; width: 100%;
+    margin-top: 16px; font-weight: 600; }
+  button.btn.small { padding: 4px 10px; font-size: 12px; text-transform: none; letter-spacing: 0; }
+  button.btn.link { background: transparent; border: 0; color: var(--bad); padding: 6px 0; }
+  button:disabled { opacity: .55; cursor: default; }
+  .err { color: var(--bad); font-size: 13px; min-height: 18px; margin-top: 8px; }
+  .footer { display: flex; justify-content: space-between; align-items: center; margin-top: 4px; }
+  a { color: var(--accent); text-decoration: none; }
+  .done { text-align: center; padding: 24px 10px; }
+  .done .big { font-size: 40px; }
+  .done ol { text-align: left; color: var(--muted); padding-left: 20px; }
+  .done b { color: var(--text); }
+  .spinner { display: inline-block; width: 12px; height: 12px; border: 2px solid var(--muted);
+    border-top-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; vertical-align: -1px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Wi-Fi setup</h1>
+  <p class="sub">Connect the ESP32-CAM Object &amp; Distance Detector to your network.</p>
+
+  <div id="setup">
+    <div class="card">
+      <div class="status"><span class="dot" id="dot"></span><div>
+        <div id="statusLine">Checking status…</div>
+        <div class="muted" id="statusDetail"></div>
+      </div></div>
+    </div>
+
+    <div class="card">
+      <h2>Networks <button class="btn small" id="rescan" type="button">Rescan</button></h2>
+      <ul class="nets" id="nets"><li class="muted"><span class="spinner"></span> Scanning…</li></ul>
+    </div>
+
+    <div class="card">
+      <h2>Connect</h2>
+      <form id="form" autocomplete="off">
+        <label for="ssid">Network name (SSID)</label>
+        <input id="ssid" name="ssid" maxlength="32" required placeholder="Select above or type a hidden network"
+               autocapitalize="none" spellcheck="false">
+        <label for="password">Password</label>
+        <div class="field">
+          <input id="password" name="password" type="password" maxlength="64"
+                 placeholder="Leave empty for open networks" autocapitalize="none" spellcheck="false">
+          <button class="btn" id="toggle" type="button" aria-label="Show password">Show</button>
+        </div>
+        <div class="err" id="err"></div>
+        <button class="btn primary" id="save" type="submit">Save &amp; connect</button>
+      </form>
+    </div>
+
+    <div class="footer">
+      <a href="/">Open camera &rarr;</a>
+      <button class="btn link" id="forget" type="button" hidden>Forget saved network</button>
+    </div>
+  </div>
+
+  <div class="card done" id="done" hidden>
+    <div class="big">✅</div>
+    <h2 style="justify-content:center">Saved – restarting</h2>
+    <p id="doneText"></p>
+    <ol id="doneSteps"></ol>
+  </div>
+</div>
+
+<script>
+"use strict";
+(() => {
+  const $ = (id) => document.getElementById(id);
+  let status = null;
+
+  function bars(rssi) {
+    const level = rssi >= -55 ? 4 : rssi >= -65 ? 3 : rssi >= -75 ? 2 : 1;
+    const span = document.createElement("span");
+    span.className = "bars";
+    span.title = `${rssi} dBm`;
+    for (let i = 1; i <= 4; i++) {
+      const bar = document.createElement("i");
+      if (i <= level) bar.className = "on";
+      span.appendChild(bar);
+    }
+    return span;
+  }
+
+  async function getJson(path, init) {
+    const res = await fetch(path, Object.assign({ cache: "no-store" }, init));
+    if (!res.ok) throw new Error((await res.text()) || res.statusText);
+    return res.json();
+  }
+
+  async function loadStatus() {
+    try {
+      status = await getJson("/api/wifi/status");
+      const dot = $("dot");
+      if (status.mode === "sta") {
+        dot.className = "dot ok";
+        $("statusLine").textContent = `Connected to “${status.ssid}”`;
+        $("statusDetail").textContent = `${status.ip} · ${status.hostname} · ${status.rssi} dBm`;
+      } else {
+        dot.className = "dot ap";
+        $("statusLine").textContent = `Access point “${status.apSsid}”`;
+        $("statusDetail").textContent = status.configuredSsid
+          ? `Could not join “${status.configuredSsid}”. Choose a network below.`
+          : "No network configured yet. Choose one below.";
+      }
+      $("forget").hidden = !status.configuredSsid;
+      if (!$("ssid").value && status.configuredSsid) $("ssid").value = status.configuredSsid;
+    } catch (e) {
+      $("statusLine").textContent = "Device not reachable";
+      $("statusDetail").textContent = e.message;
+    }
+  }
+
+  function renderNetworks(list) {
+    const ul = $("nets");
+    ul.textContent = "";
+    // Keep the strongest entry per SSID, strongest first.
+    const best = new Map();
+    list.forEach((n) => { if (!best.has(n.ssid) || best.get(n.ssid).rssi < n.rssi) best.set(n.ssid, n); });
+    const nets = [...best.values()].sort((a, b) => b.rssi - a.rssi);
+    if (!nets.length) {
+      const li = document.createElement("li");
+      li.className = "muted"; li.textContent = "No networks found. Try Rescan.";
+      ul.appendChild(li);
+      return;
+    }
+    nets.forEach((n) => {
+      const li = document.createElement("li");
+      const btn = document.createElement("button");
+      btn.type = "button";
+      const name = document.createElement("span");
+      name.className = "name"; name.textContent = n.ssid;
+      const lock = document.createElement("span");
+      lock.className = "lock"; lock.textContent = n.secure ? "🔒" : "";
+      btn.append(name, lock, bars(n.rssi));
+      btn.onclick = () => {
+        ul.querySelectorAll("button.sel").forEach((b) => b.classList.remove("sel"));
+        btn.classList.add("sel");
+        $("ssid").value = n.ssid;
+        $("password").value = "";
+        $("password").placeholder = n.secure ? "Password" : "Open network – no password";
+        if (n.secure) $("password").focus();
+      };
+      li.appendChild(btn);
+      ul.appendChild(li);
+    });
+  }
+
+  async function scan(fresh) {
+    $("rescan").disabled = true;
+    $("nets").innerHTML = '<li class="muted"><span class="spinner"></span> Scanning…</li>';
+    try {
+      let r = await getJson("/api/wifi/scan", fresh ? { method: "POST" } : undefined);
+      for (let i = 0; r.scanning && i < 20; i++) {
+        await new Promise((ok) => setTimeout(ok, 1000));
+        r = await getJson("/api/wifi/scan");
+      }
+      renderNetworks(r.networks || []);
+    } catch (e) {
+      $("nets").innerHTML = '<li class="muted">Scan failed. Try Rescan.</li>';
+    } finally {
+      $("rescan").disabled = false;
+    }
+  }
+
+  function showDone(title, text, steps) {
+    $("setup").hidden = true;
+    $("done").hidden = false;
+    $("done").querySelector("h2").textContent = title;
+    $("doneText").textContent = text;
+    const ol = $("doneSteps");
+    ol.textContent = "";
+    steps.forEach((s) => { const li = document.createElement("li"); li.innerHTML = s; ol.appendChild(li); });
+  }
+
+  const escapeHtml = (s) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+  $("form").onsubmit = async (ev) => {
+    ev.preventDefault();
+    const ssid = $("ssid").value.trim();
+    const password = $("password").value;
+    $("err").textContent = "";
+    if (!ssid) { $("err").textContent = "Enter or select a network."; return; }
+    if (password && (password.length < 8 || password.length > 64)) {
+      $("err").textContent = "Wi-Fi passwords are 8–64 characters (or empty for open networks).";
+      return;
+    }
+    $("save").disabled = true;
+    $("save").innerHTML = '<span class="spinner"></span> Saving…';
+    try {
+      await getJson("/api/wifi", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ ssid, password }).toString(),
+      });
+      const host = status ? status.hostname : "esp32cam.local";
+      const ap = status ? status.apSsid : "ESP32-CAM-Detect";
+      showDone("Saved – restarting", `The camera is restarting and will join “${ssid}”.`, [
+        `Reconnect this device to <b>${escapeHtml(ssid)}</b>.`,
+        `Open <b>http://${escapeHtml(host)}</b> (or the IP shown in the serial monitor).`,
+        `If the camera cannot connect, the <b>${escapeHtml(ap)}</b> network comes back in about 20&nbsp;seconds so you can try again.`,
+      ]);
+    } catch (e) {
+      $("err").textContent = "Could not save: " + e.message;
+      $("save").disabled = false;
+      $("save").textContent = "Save & connect";
+    }
+  };
+
+  $("toggle").onclick = () => {
+    const pw = $("password");
+    const show = pw.type === "password";
+    pw.type = show ? "text" : "password";
+    $("toggle").textContent = show ? "Hide" : "Show";
+  };
+
+  $("rescan").onclick = () => scan(true);
+
+  $("forget").onclick = async () => {
+    if (!confirm("Forget the saved Wi-Fi network? The camera will restart.")) return;
+    try {
+      await getJson("/api/wifi/forget", { method: "POST" });
+      const ap = status ? status.apSsid : "ESP32-CAM-Detect";
+      showDone("Network forgotten", "The camera is restarting.", [
+        `Unless credentials are compiled in (secrets.h), it starts the <b>${escapeHtml(ap)}</b> access point.`,
+        "Join it and this setup page opens automatically.",
+      ]);
+    } catch (e) {
+      $("err").textContent = "Could not forget: " + e.message;
+    }
+  };
+
+  loadStatus();
+  scan(false);
+})();
+</script>
+</body>
+</html>

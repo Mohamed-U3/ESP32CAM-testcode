@@ -8,112 +8,31 @@
 #include <WiFi.h>
 #include <esp_log.h>
 
-#include <cstdarg>
 #include <cstdio>
-#include <cstdlib>
-#include <cstring>
 #include <vector>
 
 #include "app_config.h"
 #include "camera_driver.h"
 #include "generated/web_index_html_gz.h"
+#include "http_util.h"
 #include "settings_store.h"
+#include "wifi_manager.h"
+#include "wifi_portal.h"
 
 namespace {
 
 constexpr const char* kTag = "http";
 constexpr const char* kStreamBoundary = "frame";
 
-/**
- * @brief Minimal append-only JSON builder on a fixed buffer.
- *
- * Avoids heap allocation and an extra library for a handful of small documents.
- * Output that does not fit is truncated, and ok() then returns false.
- */
-class JsonBuffer {
-public:
-    JsonBuffer(char* buf, size_t size) : buf_(buf), size_(size) { buf_[0] = '\0'; }
-
-    /** printf-style append. */
-    void append(const char* fmt, ...) __attribute__((format(printf, 2, 3))) {
-        if (len_ >= size_) return;
-        va_list args;
-        va_start(args, fmt);
-        const int n = vsnprintf(buf_ + len_, size_ - len_, fmt, args);
-        va_end(args);
-        if (n < 0) {
-            overflow_ = true;
-            return;
-        }
-        len_ += static_cast<size_t>(n);
-        if (len_ >= size_) {
-            len_ = size_ - 1;
-            overflow_ = true;
-        }
-    }
-
-    const char* c_str() const { return buf_; }
-    size_t length() const { return len_; }
-    bool ok() const { return !overflow_; }
-
-private:
-    char* buf_;
-    size_t size_;
-    size_t len_ = 0;
-    bool overflow_ = false;
-};
-
-esp_err_t sendJson(httpd_req_t* req, const JsonBuffer& json) {
-    if (!json.ok()) {
-        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "response too large");
-    }
-    httpd_resp_set_type(req, "application/json");
-    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
-    return httpd_resp_send(req, json.c_str(), static_cast<ssize_t>(json.length()));
-}
+using http::formFloat;
+using http::formLong;
+using http::JsonBuffer;
+using http::makeRoute;
+using http::readBody;
+using http::sendJson;
 
 esp_err_t sendError(httpd_req_t* req, httpd_err_code_t code, const char* message) {
     return httpd_resp_send_err(req, code, message);
-}
-
-/**
- * @brief Reads a small request body into @p buf (NUL-terminated).
- * @return Number of bytes read, or -1 on error or if the body is too large.
- */
-int readBody(httpd_req_t* req, char* buf, size_t size) {
-    if (req->content_len >= size) return -1;
-    size_t received = 0;
-    while (received < req->content_len) {
-        const int r = httpd_req_recv(req, buf + received, req->content_len - received);
-        if (r == HTTPD_SOCK_ERR_TIMEOUT) continue;
-        if (r <= 0) return -1;
-        received += static_cast<size_t>(r);
-    }
-    buf[received] = '\0';
-    return static_cast<int>(received);
-}
-
-/** Looks up @p key in a `k=v&k2=v2` string and parses it as a float. */
-bool formFloat(const char* form, const char* key, float& out) {
-    char value[24];
-    if (httpd_query_key_value(form, key, value, sizeof(value)) != ESP_OK) return false;
-    char* end = nullptr;
-    const float v = std::strtof(value, &end);
-    if (end == value) return false;
-    out = v;
-    return true;
-}
-
-/** Looks up @p key in a form string and parses it as an integer. */
-bool formLong(const char* form, const char* key, long& out) {
-    char value[16];
-    if (httpd_query_key_value(form, key, value, sizeof(value)) != ESP_OK) return false;
-    char* end = nullptr;
-    const long v = std::strtol(value, &end, 10);
-    if (end == value) return false;
-    out = v;
-    return true;
 }
 
 /** Applies every recognised field of a form body to @p s. */
@@ -164,24 +83,13 @@ bool applyForm(const char* form, AppSettings& s) {
     return changed;
 }
 
-/** Builds a fully zero-initialised route (avoids missing-field warnings across IDF versions). */
-httpd_uri_t makeRoute(const char* uri, httpd_method_t method, esp_err_t (*handler)(httpd_req_t*),
-                      void* ctx) {
-    httpd_uri_t route = {};
-    route.uri = uri;
-    route.method = method;
-    route.handler = handler;
-    route.user_ctx = ctx;
-    return route;
-}
-
 }  // namespace
 
 bool HttpServer::begin() {
     httpd_config_t apiCfg = HTTPD_DEFAULT_CONFIG();
     apiCfg.server_port = config::kHttpPort;
     apiCfg.ctrl_port = 32768;
-    apiCfg.max_uri_handlers = 12;
+    apiCfg.max_uri_handlers = 20;
     apiCfg.stack_size = 8192;
     apiCfg.lru_purge_enable = true;
 
@@ -204,6 +112,7 @@ bool HttpServer::begin() {
     for (const auto& route : routes) {
         httpd_register_uri_handler(api_, &route);
     }
+    WifiPortal::registerRoutes(api_);
 
     httpd_config_t streamCfg = HTTPD_DEFAULT_CONFIG();
     streamCfg.server_port = config::kStreamPort;
@@ -220,6 +129,7 @@ bool HttpServer::begin() {
 }
 
 esp_err_t HttpServer::handleIndex(httpd_req_t* req) {
+    if (WifiPortal::redirectForeignHost(req)) return ESP_OK;  // captive portal
     httpd_resp_set_type(req, "text/html; charset=utf-8");
     httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
     httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
@@ -275,12 +185,12 @@ esp_err_t HttpServer::handleInfo(httpd_req_t* req) {
     json.append(
         "{\"version\":\"%s\",\"gitRev\":\"%s\",\"uptimeMs\":%lu,\"freeHeap\":%u,"
         "\"freePsram\":%u,\"rssi\":%d,\"ip\":\"%s\",\"frameWidth\":%u,\"frameHeight\":%u,"
-        "\"streamPort\":%u}",
+        "\"streamPort\":%u,\"accessPoint\":%s}",
         APP_VERSION, APP_GIT_REV, static_cast<unsigned long>(millis()),
         static_cast<unsigned>(ESP.getFreeHeap()), static_cast<unsigned>(ESP.getFreePsram()),
-        WiFi.isConnected() ? WiFi.RSSI() : 0,
-        (WiFi.getMode() == WIFI_AP ? WiFi.softAPIP() : WiFi.localIP()).toString().c_str(),
-        CameraDriver::frameWidth(), CameraDriver::frameHeight(), config::kStreamPort);
+        WiFi.isConnected() ? WiFi.RSSI() : 0, WifiManager::localIp().toString().c_str(),
+        CameraDriver::frameWidth(), CameraDriver::frameHeight(), config::kStreamPort,
+        WifiManager::isAccessPoint() ? "true" : "false");
     return sendJson(req, json);
 }
 

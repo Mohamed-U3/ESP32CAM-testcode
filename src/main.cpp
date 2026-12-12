@@ -79,6 +79,7 @@ void setup() {
 
 /** @brief Arduino main loop: drives the status LED and logs a summary once per second. */
 void loop() {
+    WifiManager::loop();  // captive-portal DNS and deferred restarts
     static uint32_t lastLogMs = 0;
     const PipelineSnapshot snap = gPipeline.snapshot();
     const bool alertEnabled = gPipeline.settings().alertLed;

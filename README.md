@@ -22,6 +22,7 @@ distance estimate.
 - [How it works](#how-it-works)
 - [Hardware](#hardware)
 - [Quick start](#quick-start)
+- [Wi-Fi setup (captive portal)](#wi-fi-setup-captive-portal)
 - [Using the web UI](#using-the-web-ui)
 - [Calibration](#calibration)
 - [REST API](#rest-api)
@@ -45,6 +46,7 @@ distance estimate.
 | **Web UI** | Live MJPEG stream with box overlay, target card, settings, calibration |
 | **REST API** | JSON status, settings and calibration endpoints |
 | **Persistence** | Settings kept in NVS flash across reboots |
+| **Wi-Fi manager** | Captive portal: join the camera's access point and the setup page opens automatically. Scan, pick a network, save |
 | **Robust networking** | Station mode with automatic access-point fallback, mDNS `esp32cam.local` |
 | **Status LED** | Red LED lights while an object is *near*; heartbeat otherwise |
 | **Engineering** | Unit tests (Unity), cppcheck, clang-format, Doxygen, GitHub Actions CI/CD |
@@ -114,7 +116,8 @@ or the [PlatformIO Core CLI](https://docs.platformio.org/en/latest/core/installa
 git clone <your-repo-url> esp32cam-object-distance
 cd esp32cam-object-distance
 
-# 2. Wi-Fi credentials (this file is git-ignored)
+# 2. (Optional) compile in Wi-Fi credentials. You can skip this and use
+#    the Wi-Fi setup page instead (see below). This file is git-ignored.
 cp include/secrets.example.h include/secrets.h
 #    -> edit WIFI_SSID / WIFI_PASSWORD
 
@@ -129,7 +132,9 @@ The serial log prints the address (example output):
 === ESP32-CAM Object & Distance Detector v1.0.0 (a1b2c3d) ===
 [sys] PSRAM: yes, free heap 281432 bytes
 [cam] ready, 640x480 JPEG
-[wifi] connected, IP 192.168.1.42, RSSI -54 dBm
+[wifi] using credentials saved from the setup page
+[wifi] connecting to "HomeWiFi"........
+[wifi] connected to "HomeWiFi", IP 192.168.1.42, RSSI -54 dBm
 [wifi] mDNS: http://esp32cam.local
 [http] UI:     http://192.168.1.42/
 [http] stream: http://192.168.1.42:81/stream
@@ -138,9 +143,33 @@ The serial log prints the address (example output):
 
 Open **http://esp32cam.local** (or the IP) in a browser.
 
-> **No `secrets.h`, or the network is unreachable?** The device starts its own
-> access point **`ESP32-CAM-Detect`** (password `esp32cam`). Connect to it and
-> open **http://192.168.4.1**.
+## Wi-Fi setup (captive portal)
+
+If the camera has no Wi-Fi credentials, or cannot join the configured network
+within 15 s, it starts its own access point and a **captive portal**:
+
+1. On your phone or laptop, join the Wi-Fi network **`ESP32-CAM-Detect`**
+   (password **`esp32cam`**).
+2. The **Wi-Fi setup page opens automatically**, just like hotel Wi-Fi.
+   If it doesn't, open **http://192.168.4.1/wifi** (any `http://` address works too).
+3. Pick your network from the scan list (or type a hidden SSID), enter the password,
+   and press **Save & connect**.
+4. The camera restarts and joins your network. Reconnect your device to that
+   network and open **http://esp32cam.local**. If the connection fails, the access
+   point comes back after about 20 s so you can try again.
+
+You can change the network at any time from the **Wi-Fi** link in the main UI
+(`/wifi`). **Forget saved network** erases the saved credentials.
+
+**Credential priority:** credentials saved from the setup page (kept in NVS flash) →
+`include/secrets.h` → captive portal.
+
+> **How it works:** in access-point mode the camera runs a DNS server that answers
+> *every* domain with its own IP (192.168.4.1). When a phone or laptop joins, the OS
+> runs its connectivity check (`/generate_204` on Android,
+> `/hotspot-detect.html` on Apple devices, `/connecttest.txt` on Windows). That
+> request reaches the camera and is redirected to `/wifi`, so the OS shows the page
+> as a sign-in screen.
 
 ## Using the web UI
 
@@ -196,6 +225,12 @@ All endpoints return JSON. `POST` bodies are `application/x-www-form-urlencoded`
 | POST | `/api/settings/reset` | Restore factory settings |
 | POST | `/api/calibrate` | `distance=<m>`: calibrate on the current largest object |
 | POST | `/api/background/reset` | Rebuild the background model |
+| GET | `/wifi` | Wi-Fi setup page |
+| GET | `/api/wifi/status` | Mode (`ap`/`sta`), connected and configured SSID, IP |
+| GET | `/api/wifi/scan` | Scan results, or `{"scanning":true}` while a scan runs |
+| POST | `/api/wifi/scan` | Start a fresh scan |
+| POST | `/api/wifi` | `ssid=<name>&password=<pw>`: save credentials and restart |
+| POST | `/api/wifi/forget` | Erase saved credentials and restart |
 
 ```bash
 curl http://esp32cam.local/api/status
@@ -233,11 +268,15 @@ Example `/api/status` response (values are illustrative):
 │   ├── camera_driver.*       OV2640 initialisation (AI-Thinker pin map)
 │   ├── vision_pipeline.*     FreeRTOS task: capture -> decode -> detect -> estimate
 │   ├── http_server.*         Web UI, REST API, MJPEG stream (esp_http_server)
+│   ├── http_util.*           JSON builder, form parsing, redirects
+│   ├── wifi_portal.*         Wi-Fi setup page, its API, captive-portal redirects
 │   ├── settings_store.*      Runtime settings persisted in NVS
-│   └── wifi_manager.*        Station mode with AP fallback, mDNS
-├── web/index.html            Web UI source (gzipped into the firmware at build time)
+│   └── wifi_manager.*        Credentials (NVS), station mode, AP + captive DNS, mDNS
+├── web/
+│   ├── index.html            Main UI (gzipped into the firmware at build time)
+│   └── wifi.html             Wi-Fi setup / captive-portal page
 ├── scripts/
-│   ├── embed_web.py          Pre-build: web/index.html -> include/generated/*.h
+│   ├── embed_web.py          Pre-build: web/*.html -> include/generated/*.h
 │   └── build_info.py         Pre-build: stamps the git revision into the firmware
 ├── test/                     Unity unit tests for lib/vision
 ├── docs/architecture.md      Design notes (also part of the Doxygen site)
@@ -259,7 +298,7 @@ Example `/api/status` response (values are illustrative):
 
 ### Workflow
 
-* **Branches:** `main` is always releasable. Work on `feature/<name>` or
+* **Branches:** `master` is always releasable. Work on `feature/<name>` or
   `fix/<name>` branches and merge through pull requests.
 * **Commits:** [Conventional Commits](https://www.conventionalcommits.org/)
   (`feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore:`).
@@ -268,7 +307,7 @@ Example `/api/status` response (values are illustrative):
   [CHANGELOG.md](CHANGELOG.md), then tag `vX.Y.Z`. CI attaches the firmware binaries
   to a GitHub release.
 * **CI** (GitHub Actions) runs on every push and pull request: clang-format check,
-  native unit tests, firmware build, cppcheck, Doxygen. On `main`, the docs are
+  native unit tests, firmware build, cppcheck, Doxygen. On `master`, the docs are
   published to GitHub Pages.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for details.
@@ -284,6 +323,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for details.
 | `esp32cam.local` does not resolve | Use the IP from the serial log. Android and older Windows versions lack mDNS |
 | Boxes flicker or show noise | Raise *Sensitivity threshold* or *Min blob size*. Avoid flickering light |
 | Object disappears when it stops | By design: still objects merge into the background after several seconds. Use AI mode for static scenes |
+| Setup page doesn't pop up after joining the AP | Open **http://192.168.4.1/wifi** manually. Some phones need *Stay connected* / *Use network as is*, or need mobile data or Private DNS turned off |
+| Wrong Wi-Fi password saved | Wait about 20 s for the `ESP32-CAM-Detect` access point to return and enter it again |
 | AI mode won't load | The **viewing device** needs internet (CDN). Not available in AP mode |
 | Distances consistently off | [Calibrate](#calibration) and set *Object width* to the real object |
 
